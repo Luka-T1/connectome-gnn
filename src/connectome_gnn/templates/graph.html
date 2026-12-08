@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>connectome-gnn</title>
+<style>
+html,body{margin:0;height:100%;background:#0f1218;color:#dde3ee;font:14px system-ui,sans-serif}
+#app{display:flex;height:100%}
+#side{width:260px;padding:16px;box-sizing:border-box;border-right:1px solid #232a36;overflow:auto}
+h1{font-size:17px;margin:0 0 4px}.sub{color:#8b96a8;font-size:12px;margin-bottom:14px}
+label{display:block;margin:6px 0;cursor:pointer}select,input[type=text]{width:100%;background:#171c26;
+color:#dde3ee;border:1px solid #2c3544;border-radius:6px;padding:6px;box-sizing:border-box}
+.leg span{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;
+vertical-align:-1px}#info{margin-top:14px;padding:10px;background:#171c26;border-radius:8px;
+min-height:90px;font-size:13px;line-height:1.5}
+svg{flex:1;height:100%;cursor:grab}svg:active{cursor:grabbing}
+.e0{stroke:#5b6678;stroke-opacity:.28}.e1{stroke:#d6c14a;stroke-opacity:.45;stroke-dasharray:3 2}
+circle{stroke:#0f1218;stroke-width:.6}
+</style></head><body><div id="app"><div id="side">
+<h1 id="ttl"></h1><div class="sub" id="sub"></div>
+<div>Colour by</div><select id="mode"></select>
+<div style="margin-top:12px">Layers</div>
+<label><input type="checkbox" id="c0" checked> chemical synapses</label>
+<label><input type="checkbox" id="c1" checked> gap junctions (dashed)</label>
+<div style="margin-top:10px">Find neuron</div><input type="text" id="q" placeholder="e.g. AVAL">
+<div class="leg" id="leg" style="margin-top:14px"></div><div id="info">Hover a neuron.</div>
+</div><svg id="svg"><g id="vp"><g id="eg"></g><g id="ng"></g></g></svg></div>
+<script>
+const D=__DATA__,NS="http://www.w3.org/2000/svg",$=i=>document.getElementById(i);
+$("ttl").textContent=D.title;
+$("sub").textContent=D.nodes.length+" neurons, "+D.edges.length+" connections"+
+ (D.accuracy!=null?" | out-of-fold accuracy "+(100*D.accuracy).toFixed(1)+"%":"");
+const modes=[["true","True type"]];
+if(D.accuracy!=null){modes.push(["pred","Predicted type"],["ok","Prediction correct / wrong"])}
+$("mode").innerHTML=modes.map(m=>`<option value="${m[0]}">${m[1]}</option>`).join("");
+const W=1000,H=1000,sx=n=>40+n.x*(W-80),sy=n=>40+n.y*(H-80);
+$("svg").setAttribute("viewBox",`0 0 ${W} ${H}`);
+const eg=$("eg"),ng=$("ng"),els=[];
+D.edges.forEach(e=>{const l=document.createElementNS(NS,"line"),a=D.nodes[e[0]],b=D.nodes[e[1]];
+ l.setAttribute("x1",sx(a));l.setAttribute("y1",sy(a));l.setAttribute("x2",sx(b));l.setAttribute("y2",sy(b));
+ l.setAttribute("class","e"+e[2]);l.dataset.k=e[2];eg.appendChild(l)});
+const circ=D.nodes.map(n=>{const c=document.createElementNS(NS,"circle");
+ c.setAttribute("cx",sx(n));c.setAttribute("cy",sy(n));c.setAttribute("r",3+Math.sqrt(n.deg)*1.1);
+ c.onmouseenter=()=>show(n);ng.appendChild(c);return c});
+function colour(n){const m=$("mode").value;
+ if(m=="ok")return n.pred==n.true?"#59b36b":"#e0524d";
+ return D.colors[m=="pred"?n.pred:n.true]}
+function legend(){const m=$("mode").value;
+ const items=m=="ok"?[["#59b36b","correct"],["#e0524d","wrong"]]:D.classes.map(c=>[D.colors[c],c]);
+ $("leg").innerHTML=items.map(i=>`<div><span style="background:${i[0]}"></span>${i[1]}</div>`).join("")}
+function paint(){D.nodes.forEach((n,i)=>circ[i].setAttribute("fill",colour(n)));legend()}
+function show(n){let h=`<b>${n.id}</b><br>degree ${n.deg}<br>true: ${n.true}`;
+ if(n.pred)h+=`<br>predicted: ${n.pred}<br>p = `+D.classes.map((c,i)=>c+" "+n.p[i]).join(", ");
+ $("info").innerHTML=h}
+$("mode").onchange=paint;
+[0,1].forEach(k=>$("c"+k).onchange=()=>eg.querySelectorAll(".e"+k).forEach(l=>
+ l.style.display=$("c"+k).checked?"":"none"));
+$("q").oninput=()=>{const q=$("q").value.trim().toUpperCase();
+ D.nodes.forEach((n,i)=>{const hit=q&&n.id.startsWith(q);
+ circ[i].style.opacity=!q||hit?1:.15;circ[i].setAttribute("stroke",hit?"#fff":"#0f1218");
+ circ[i].setAttribute("stroke-width",hit?2:.6);if(hit&&q.length>1)show(n)})};
+let z=1,tx=0,ty=0,drag=null;const vp=$("vp");
+const apply=()=>vp.setAttribute("transform",`translate(${tx} ${ty}) scale(${z})`);
+$("svg").onwheel=e=>{e.preventDefault();const r=$("svg").getBoundingClientRect(),
+ s=Math.min(r.width,r.height),px=(e.clientX-r.left)*W/s,py=(e.clientY-r.top)*H/s,f=e.deltaY<0?1.15:1/1.15;
+ tx=px-(px-tx)*f;ty=py-(py-ty)*f;z*=f;apply()};
+$("svg").onmousedown=e=>drag=[e.clientX,e.clientY,tx,ty];
+window.onmouseup=()=>drag=null;
+window.onmousemove=e=>{if(!drag)return;const r=$("svg").getBoundingClientRect(),s=Math.min(r.width,r.height);
+ tx=drag[2]+(e.clientX-drag[0])*W/s;ty=drag[3]+(e.clientY-drag[1])*H/s;apply()};
+paint();
+</script></body></html>

@@ -36,7 +36,7 @@ connectome-gnn = "connectome_gnn.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-connectome_gnn = ["data/*.csv"]
+connectome_gnn = ["templates/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
