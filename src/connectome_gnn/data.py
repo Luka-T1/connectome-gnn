@@ -110,7 +110,7 @@ def write_connectome_csv(cx: Connectome, directory: str | Path) -> None:
 
 
 def load_connectome(directory: str | Path | None = None) -> Connectome:
-    """Load the processed connectome (default: ``<repo>/data``, see ``scripts/download_data.py``)."""
+    """Load the processed connectome (default: ``<repo>/data``)."""
     directory = Path(directory) if directory else default_data_dir()
     if not (directory / EDGES_FILE).exists():
         raise FileNotFoundError(
