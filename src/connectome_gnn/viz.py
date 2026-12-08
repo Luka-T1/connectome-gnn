@@ -25,7 +25,7 @@ def force_layout(adj: np.ndarray, iters: int = 400, seed: int = 0) -> np.ndarray
         dist = np.linalg.norm(d, axis=-1) + 1e-6
         rep = (k * k / dist**2)[..., None] * d
         att = (a * dist / k)[..., None] * d / dist[..., None]
-        disp = rep.sum(1) - att.sum(1) - 0.2 * pos
+        disp = rep.sum(1) - att.sum(1) - 3.0 * pos
         length = np.linalg.norm(disp, axis=1, keepdims=True) + 1e-9
         pos += disp / length * np.minimum(length, t)
         t *= 0.99

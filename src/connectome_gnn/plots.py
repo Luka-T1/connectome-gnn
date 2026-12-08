@@ -15,9 +15,9 @@ PALETTE = {"baseline": "#9aa5b5", "gnn": "#2f6fd6"}
 def plot_results(node: dict, link: dict, path: str | Path, n_seeds: int) -> Path:
     """Side-by-side bar charts (mean +/- std over seeds) for both tasks."""
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
-    for ax, res, metric, title, floor in (
-        (axes[0], node, "macro_f1", "Neuron type (sensory / inter / motor): macro-F1", 1 / 3),
-        (axes[1], link, "auc", "Held-out synapse prediction: ROC-AUC", 0.5),
+    for ax, res, metric, title in (
+        (axes[0], node, "macro_f1", "Neuron type (sensory / inter / motor): macro-F1"),
+        (axes[1], link, "auc", "Held-out synapse prediction: ROC-AUC"),
     ):
         names = list(res)
         means = [res[m][metric][0] for m in names]
@@ -26,7 +26,6 @@ def plot_results(node: dict, link: dict, path: str | Path, n_seeds: int) -> Path
             PALETTE["gnn"] if m in ("GCN", "GraphSAGE") else PALETTE["baseline"] for m in names
         ]
         ax.barh(names, means, xerr=stds, color=colors, capsize=3)
-        ax.axvline(floor if metric == "auc" else 0, color="k", lw=0)
         ax.set_xlim(0, 1)
         ax.invert_yaxis()
         ax.set_title(title, fontsize=10)
