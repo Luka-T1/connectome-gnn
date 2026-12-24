@@ -48,6 +48,7 @@ Everything is dense (299 x 299), so there is no PyG or sparse-kernel dependency.
 - **Neuron types** are derived by rule from the c302 tables: neurons in the `Sensory` sheet are sensory, remaining neurons with a neuron-to-muscle synapse are motor, everything else is inter. These are approximate labels, not curated WormAtlas classes (for example pharyngeal neurons default to inter).
 - **Node classification:** stratified 60/20/20 split per seed, best-validation-epoch model.
 - **Link prediction:** 10% validation and 10% test of connected neuron pairs (chemical and/or gap) are removed from both layers and from the features; negatives are unconnected pairs at 1:1. Training positives are also message-passing edges, as in standard GAE-style setups.
+- **Directed link prediction** (`benchmark --link-mode directed`): ordered chemical pairs `i -> j` are held out, and only that direction is removed from the training graph; gap junctions and an existing `j -> i` synapse stay. Half of the negatives are held-out synapses with the direction reversed (where `j -> i` does not exist), the rest are random ordered non-synapses. The GNN decoder becomes bilinear, `z_i^T W z_j + b`, and the heuristics use in/out degrees and directed two-step paths.
 
 ## Results
 
@@ -71,6 +72,22 @@ Mean +/- std over 5 seeds (0-4), real connectome (299 neurons, 2279 chemical syn
 
 Honest reading: GraphSAGE clearly beats the baselines for neuron type, partly because it separates incoming from outgoing chemical edges (GCN symmetrises them), so this compares architectures as configured, not only "GNN vs. no GNN". For synapse prediction the classical Adamic-Adar heuristic is as good as or better than both GNNs; with 299 nodes and structural-only features there is little for a learned model to add. With 5 seeds, differences of about one std (GraphSAGE vs. Adamic-Adar AUC) are not significant. No hyperparameter search was done.
 
+### Directed synapse prediction
+
+`connectome-gnn benchmark --link-mode directed`, same 5 seeds. It writes `results/results_directed.json` and `docs/assets/results_directed.png`.
+
+| Model | AUC | AP |
+|---|---|---|
+| Preferential attachment (out x in degree) | 0.681 +/- 0.014 | 0.659 +/- 0.018 |
+| Common neighbours (i -> k -> j) | 0.791 +/- 0.010 | 0.764 +/- 0.015 |
+| Adamic-Adar (i -> k -> j) | 0.800 +/- 0.011 | 0.794 +/- 0.019 |
+| Adamic-Adar (undirected, for reference) | 0.704 +/- 0.015 | 0.656 +/- 0.025 |
+| LogReg (features) | 0.751 +/- 0.019 | 0.721 +/- 0.017 |
+| GCN | 0.812 +/- 0.014 | 0.796 +/- 0.010 |
+| **GraphSAGE** | **0.854 +/- 0.016** | **0.855 +/- 0.019** |
+
+Here GraphSAGE has the highest mean, ahead of the directed Adamic-Adar score. Undirected Adamic-Adar gives a synapse and its reversal the same score, so it loses most of its advantage. The numbers are not comparable with the undirected table: the positives and negatives are different.
+
 ## Data sources and licenses
 
 - Connectome tables: [OpenWorm c302](https://github.com/openworm/c302) `CElegansNeuronTables.xls` (MIT licence), compiled from White et al. 1986 and Varshney et al. 2011. The processed `data/neurons.csv` and `data/edges.csv` (about 50 KB) are derived from it; the raw `.xls` is not committed.
@@ -88,11 +105,11 @@ Honest reading: GraphSAGE clearly beats the baselines for neuron type, partly be
 ## Future ideas
 
 - Curated WormAtlas / NeuronID cell classes and neurotransmitter labels; the Cook et al. 2019 connectome.
-- Directed link prediction and synapse-weight regression.
+- Synapse-weight regression.
 - Hyperparameter search, attention and multi-relational variants, node-embedding baselines.
 - Cross-dataset generalisation (other hermaphrodite/male or developmental stages).
 
 ## Roadmap / Releases
 
 - **v0.1.0** (current): data pipeline, GCN/GraphSAGE, baselines, two tasks, CLI, interactive HTML, CI.
-- **v0.2.0** (next): curated labels, directed link prediction, hyperparameter sweeps, significance tests across more seeds.
+- **v0.2.0** (next): directed link prediction (done, on `main`), curated labels, hyperparameter sweeps, significance tests across more seeds.

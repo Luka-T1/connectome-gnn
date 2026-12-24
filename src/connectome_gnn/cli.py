@@ -9,6 +9,7 @@ from pathlib import Path
 from .data import load_connectome
 from .plots import plot_results
 from .tasks import (
+    LINK_MODES,
     TrainConfig,
     aggregate,
     node_oof_predictions,
@@ -32,16 +33,22 @@ def cmd_benchmark(args: argparse.Namespace) -> None:
     seeds = range(args.seeds)
     cfg = TrainConfig(epochs=args.epochs)
     node = aggregate(run_node_classification(cx, seeds, cfg))
-    link = aggregate(run_link_prediction(cx, seeds, cfg))
+    link = aggregate(run_link_prediction(cx, seeds, cfg, mode=args.link_mode))
+    directed = args.link_mode == "directed"
+    suffix = "_directed" if directed else ""
+    link_title = "Directed link prediction (10% val / 10% test ordered pairs)"
+    if not directed:
+        link_title = "Link prediction (10% val / 10% test pairs)"
     print(_table("Node classification (60/20/20 split)", node, ("acc", "macro_f1")))
-    print(_table("Link prediction (10% val / 10% test pairs)", link, ("auc", "ap")))
+    print(_table(link_title, link, ("auc", "ap")))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "results.json").write_text(
-        json.dumps({"seeds": args.seeds, "node": node, "link": link}, indent=2), encoding="utf8"
-    )
-    plot_results(node, link, args.plot, args.seeds)
-    print(f"\nwrote {out / 'results.json'} and {args.plot}")
+    results = {"seeds": args.seeds, "link_mode": args.link_mode, "node": node, "link": link}
+    json_path = out / f"results{suffix}.json"
+    json_path.write_text(json.dumps(results, indent=2), encoding="utf8")
+    plot_path = args.plot or f"docs/assets/results{suffix}.png"
+    plot_results(node, link, plot_path, args.seeds, directed=directed)
+    print(f"\nwrote {json_path} and {plot_path}")
 
 
 def cmd_viz(args: argparse.Namespace) -> None:
@@ -62,7 +69,17 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--seeds", type=int, default=5)
     b.add_argument("--epochs", type=int, default=200)
     b.add_argument("--out", default="results")
-    b.add_argument("--plot", default="docs/assets/results.png")
+    b.add_argument(
+        "--link-mode",
+        choices=LINK_MODES,
+        default="undirected",
+        help="predict whether a pair is connected, or whether i -> j is a chemical synapse",
+    )
+    b.add_argument(
+        "--plot",
+        default=None,
+        help="output png (default: docs/assets/results.png, or results_directed.png)",
+    )
     b.set_defaults(func=cmd_benchmark)
     v = sub.add_parser("viz", help="export the interactive HTML graph")
     v.add_argument("--epochs", type=int, default=200)
