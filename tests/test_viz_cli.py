@@ -2,6 +2,7 @@ import json
 import re
 
 import numpy as np
+import pytest
 
 from connectome_gnn.cli import main
 from connectome_gnn.plots import plot_results
@@ -31,6 +32,21 @@ def test_plot_results_writes_png(tmp_path):
     node = {"A": {"macro_f1": (0.5, 0.1)}, "GCN": {"macro_f1": (0.7, 0.1)}}
     link = {"A": {"auc": (0.6, 0.1)}, "GCN": {"auc": (0.8, 0.1)}}
     assert plot_results(node, link, tmp_path / "r.png", 2).stat().st_size > 1000
+
+
+@pytest.mark.parametrize(
+    ("flags", "mode", "filename"),
+    [
+        ([], "undirected", "results.json"),
+        (["--link-mode", "directed"], "directed", "results_directed.json"),
+    ],
+)
+def test_cli_benchmark_link_modes(tmp_path, flags, mode, filename):
+    args = ["--seeds", "1", "--epochs", "3", "--out", str(tmp_path), "--plot"]
+    main(["--data-dir", "tests/fixtures", "benchmark", *args, str(tmp_path / "r.png"), *flags])
+    saved = json.loads((tmp_path / filename).read_text(encoding="utf8"))
+    assert saved["link_mode"] == mode and "GraphSAGE" in saved["link"]
+    assert (tmp_path / "r.png").exists()
 
 
 def test_cli_viz_end_to_end(tmp_path, capsys):
