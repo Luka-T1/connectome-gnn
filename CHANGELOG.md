@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Directed link prediction (`benchmark --link-mode directed`): held-out ordered chemical pairs,
+  reversed synapses as hard negatives, a bilinear decoder and in/out-degree heuristics. The
+  default stays `undirected` and its results are unchanged.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added
