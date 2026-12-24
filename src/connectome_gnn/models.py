@@ -68,3 +68,14 @@ class LinkDecoder(nn.Module):
 
     def forward(self, z: torch.Tensor, pairs: torch.Tensor) -> torch.Tensor:
         return self.lin(z[pairs[:, 0]] * z[pairs[:, 1]]).squeeze(-1)
+
+
+class DirectedLinkDecoder(nn.Module):
+    """Asymmetric scorer for ordered pairs ``(i, j)``: ``z_i^T W z_j + b``."""
+
+    def __init__(self, dim: int):
+        super().__init__()
+        self.bilinear = nn.Bilinear(dim, dim, 1)
+
+    def forward(self, z: torch.Tensor, pairs: torch.Tensor) -> torch.Tensor:
+        return self.bilinear(z[pairs[:, 0]], z[pairs[:, 1]]).squeeze(-1)

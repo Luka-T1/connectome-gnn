@@ -12,10 +12,12 @@ from sklearn.metrics import average_precision_score, f1_score, roc_auc_score
 from sklearn.model_selection import StratifiedKFold, train_test_split
 from torch.nn import functional as F
 
-from .baselines import LINK_HEURISTICS
+from .baselines import DIRECTED_LINK_HEURISTICS, LINK_HEURISTICS
 from .data import Connectome
 from .features import DEGREE_COLS, prepare_adjacency, standardize, structural_features
-from .models import GNN, LinkDecoder
+from .models import GNN, DirectedLinkDecoder, LinkDecoder
+
+LINK_MODES = ("undirected", "directed")
 
 
 @dataclass
@@ -165,6 +167,43 @@ def split_links(cx: Connectome, seed: int, val: float = 0.1, test: float = 0.1) 
     return LinkSplit(train_pos, val_pos, test_pos, neg[:n_val], neg[n_val:], chem, gap)
 
 
+def split_directed_links(
+    cx: Connectome, seed: int, val: float = 0.1, test: float = 0.1, hard: float = 0.5
+) -> LinkSplit:
+    """Hold out ordered chemical pairs ``(i, j)`` and matching ordered negatives.
+
+    Only the held-out direction is removed from ``chem``: an existing ``j -> i`` synapse stays,
+    and so do gap junctions. Up to a fraction ``hard`` of the negatives in each split are
+    reversed held-out synapses (``j -> i`` where only ``i -> j`` exists); the rest are random
+    ordered pairs with no ``i -> j`` synapse in the full graph.
+    """
+    rng = np.random.default_rng(seed)
+    b = cx.chem > 0
+    pos = np.argwhere(b & ~np.eye(cx.n, dtype=bool))
+    pos = pos[rng.permutation(len(pos))]
+    n_val, n_test = round(len(pos) * val), round(len(pos) * test)
+    val_pos, test_pos, train_pos = pos[:n_val], pos[n_val : n_val + n_test], pos[n_val + n_test :]
+
+    free = ~b
+    np.fill_diagonal(free, False)
+    hard_negs = []
+    for p in (val_pos, test_pos):
+        rev = p[:, ::-1]
+        rev = rev[free[rev[:, 0], rev[:, 1]]][: round(len(p) * hard)]
+        free[rev[:, 0], rev[:, 1]] = False
+        hard_negs.append(rev)
+    pool = np.argwhere(free)
+    n_rand = [n - len(h) for n, h in zip((n_val, n_test), hard_negs, strict=True)]
+    rand = pool[rng.choice(len(pool), sum(n_rand), replace=False)]
+    val_neg = np.concatenate([hard_negs[0], rand[: n_rand[0]]])
+    test_neg = np.concatenate([hard_negs[1], rand[n_rand[0] :]])
+
+    chem = cx.chem.copy()
+    held = np.concatenate([val_pos, test_pos])
+    chem[held[:, 0], held[:, 1]] = 0
+    return LinkSplit(train_pos, val_pos, test_pos, val_neg, test_neg, chem, cx.gap.copy())
+
+
 def sample_negatives(n: int, n_nodes: int, forbidden: np.ndarray, rng) -> np.ndarray:
     """``n`` random off-diagonal pairs not marked in the boolean matrix ``forbidden``."""
     out = np.empty((0, 2), dtype=np.int64)
@@ -175,33 +214,60 @@ def sample_negatives(n: int, n_nodes: int, forbidden: np.ndarray, rng) -> np.nda
     return out[:n]
 
 
+def sample_directed_negatives(
+    train_pos: np.ndarray, n_nodes: int, forbidden: np.ndarray, rng, hard: float = 0.5
+) -> np.ndarray:
+    """One ordered negative per training synapse, up to a fraction ``hard`` of them reversed.
+
+    ``forbidden`` marks the *training* synapses only, so no held-out information is used.
+    """
+    rev = train_pos[:, ::-1]
+    rev = rev[~forbidden[rev[:, 0], rev[:, 1]]]
+    rev = rev[rng.permutation(len(rev))][: round(len(train_pos) * hard)]
+    rand = sample_negatives(len(train_pos) - len(rev), n_nodes, forbidden, rng)
+    return np.concatenate([rev, rand])
+
+
+def _known_links(sp: LinkSplit, n: int, directed: bool) -> np.ndarray:
+    """Boolean matrix of the training positives (symmetric unless ``directed``)."""
+    mask = np.zeros((n, n), dtype=bool)
+    mask[sp.train_pos[:, 0], sp.train_pos[:, 1]] = True
+    return mask if directed else mask | mask.T
+
+
+def _train_negatives(sp: LinkSplit, n: int, known: np.ndarray, rng, directed: bool) -> np.ndarray:
+    if directed:
+        return sample_directed_negatives(sp.train_pos, n, known, rng)
+    return sample_negatives(len(sp.train_pos), n, known, rng)
+
+
 def _link_metrics(pos_score, neg_score) -> dict[str, float]:
     y = np.r_[np.ones(len(pos_score)), np.zeros(len(neg_score))]
     s = np.r_[pos_score, neg_score]
     return {"auc": float(roc_auc_score(y, s)), "ap": float(average_precision_score(y, s))}
 
 
-def _pair_features(f: np.ndarray, pairs: np.ndarray) -> np.ndarray:
+def _pair_features(f: np.ndarray, pairs: np.ndarray, directed: bool = False) -> np.ndarray:
     a, b = f[pairs[:, 0]], f[pairs[:, 1]]
+    if directed:
+        return np.concatenate([a, b, a * b], 1)
     return np.concatenate([a * b, np.abs(a - b), a + b], 1)
 
 
 def _train_link_gnn(
-    kind, x, adjs, sp: LinkSplit, n, cfg: TrainConfig, rng
-) -> tuple[GNN, LinkDecoder]:
+    kind, x, adjs, sp: LinkSplit, n, cfg: TrainConfig, rng, directed: bool = False
+) -> tuple[GNN, LinkDecoder | DirectedLinkDecoder]:
     enc = GNN(kind, x.shape[1], cfg.hidden, cfg.hidden, cfg.layers, cfg.dropout)
-    dec = LinkDecoder(cfg.hidden)
+    dec = DirectedLinkDecoder(cfg.hidden) if directed else LinkDecoder(cfg.hidden)
     params = list(enc.parameters()) + list(dec.parameters())
     opt = torch.optim.Adam(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
-    train_mask = np.zeros((n, n), dtype=bool)
-    train_mask[sp.train_pos[:, 0], sp.train_pos[:, 1]] = True
-    train_mask |= train_mask.T
+    known = _known_links(sp, n, directed)
     pos = torch.from_numpy(sp.train_pos)
     vp, vn = torch.from_numpy(sp.val_pos), torch.from_numpy(sp.val_neg)
     best, best_state = -1.0, None
     for _ in range(cfg.epochs):
         enc.train()
-        neg = torch.from_numpy(sample_negatives(len(pos), n, train_mask, rng))
+        neg = torch.from_numpy(_train_negatives(sp, n, known, rng, directed))
         opt.zero_grad()
         z = enc(x, adjs)
         logits = torch.cat([dec(z, pos), dec(z, neg)])
@@ -223,37 +289,43 @@ def _train_link_gnn(
 
 
 def run_link_prediction(
-    cx: Connectome, seeds=range(5), cfg: TrainConfig | None = None
+    cx: Connectome, seeds=range(5), cfg: TrainConfig | None = None, mode: str = "undirected"
 ) -> dict[str, list[dict[str, float]]]:
-    """ROC-AUC / AP of held-out synapse prediction (10% val, 10% test pairs, 1:1 negatives)."""
+    """ROC-AUC / AP of held-out synapse prediction (10% val, 10% test pairs, 1:1 negatives).
+
+    ``mode="undirected"`` asks whether two neurons are connected at all, ``mode="directed"``
+    whether there is a chemical synapse from the first neuron to the second.
+    """
+    if mode not in LINK_MODES:
+        raise ValueError(f"unknown link mode {mode!r}; choose from {LINK_MODES}")
+    directed = mode == "directed"
+    heuristics = DIRECTED_LINK_HEURISTICS if directed else LINK_HEURISTICS
     cfg = cfg or TrainConfig()
     res: dict[str, list] = {}
     for seed in seeds:
         set_seed(seed)
         rng = np.random.default_rng(seed)
-        sp = split_links(cx, seed)
+        sp = split_directed_links(cx, seed) if directed else split_links(cx, seed)
         a_train = sp.chem_train + sp.gap_train
         tp, tn = sp.test_pos, sp.test_neg
-        for name, fn in LINK_HEURISTICS.items():
+        for name, fn in heuristics.items():
             res.setdefault(name, []).append(_link_metrics(fn(a_train, tp), fn(a_train, tn)))
         f = standardize(structural_features(sp.chem_train, sp.gap_train))
-        forbidden = np.zeros((cx.n, cx.n), dtype=bool)
-        forbidden[sp.train_pos[:, 0], sp.train_pos[:, 1]] = True
-        forbidden |= forbidden.T
-        tr_neg = sample_negatives(len(sp.train_pos), cx.n, forbidden, rng)
-        xtr = _pair_features(f, np.concatenate([sp.train_pos, tr_neg]))
+        known = _known_links(sp, cx.n, directed)
+        tr_neg = _train_negatives(sp, cx.n, known, rng, directed)
+        xtr = _pair_features(f, np.concatenate([sp.train_pos, tr_neg]), directed)
         ytr = np.r_[np.ones(len(sp.train_pos)), np.zeros(len(tr_neg))]
         clf = LogisticRegression(max_iter=2000).fit(xtr, ytr)
         res.setdefault("LogReg (features)", []).append(
             _link_metrics(
-                clf.decision_function(_pair_features(f, tp)),
-                clf.decision_function(_pair_features(f, tn)),
+                clf.decision_function(_pair_features(f, tp, directed)),
+                clf.decision_function(_pair_features(f, tn, directed)),
             )
         )
         x = torch.from_numpy(f)
         for kind, name in (("gcn", "GCN"), ("sage", "GraphSAGE")):
             adjs = prepare_adjacency(kind, sp.chem_train, sp.gap_train)
-            enc, dec = _train_link_gnn(kind, x, adjs, sp, cx.n, cfg, rng)
+            enc, dec = _train_link_gnn(kind, x, adjs, sp, cx.n, cfg, rng, directed)
             with torch.no_grad():
                 z = enc(x, adjs)
                 s_pos = dec(z, torch.from_numpy(tp)).numpy()
@@ -274,11 +346,13 @@ def aggregate(res: dict[str, list[dict[str, float]]]) -> dict[str, dict[str, tup
 
 
 __all__ = [
+    "LINK_MODES",
     "TrainConfig",
     "aggregate",
     "node_oof_predictions",
     "run_link_prediction",
     "run_node_classification",
+    "split_directed_links",
     "split_links",
     "split_nodes",
 ]
